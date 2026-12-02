@@ -106,6 +106,29 @@ section h2 { font-family: var(--display); font-size: 1.25rem; margin: 0 0 8px; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .petal { display: none; }
 }
+.together { background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.together h2 { margin: 0; }
+.together .lede { margin: -8px 0 0; color: var(--muted); font-size: .92rem; }
+.totals { display: flex; flex-wrap: wrap; gap: 6px 16px; font-weight: 700; }
+.totals b { font-family: var(--display); font-size: 1.3rem; color: var(--leaf-dark); font-variant-numeric: tabular-nums; }
+.meadow { display: flex; flex-wrap: wrap; gap: 2px; padding: 10px 8px 6px; border-radius: 14px;
+  background: linear-gradient(to bottom, transparent 55%, color-mix(in srgb, var(--leaf) 22%, transparent)); min-height: 52px; align-items: flex-end; }
+.meadow svg { width: 30px; height: 30px; }
+.meadow .stalk { display: flex; flex-direction: column; align-items: center; }
+.meadow .stalk i { width: 3px; height: 12px; background: var(--leaf-dark); border-radius: 2px; margin-top: -4px; }
+.meadow-empty { color: var(--muted); font-size: .88rem; margin: auto; }
+.mums { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.mum { display: grid; grid-template-columns: 36px 1fr auto; gap: 10px; align-items: center; }
+.mum img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; }
+.mum .who { min-width: 0; }
+.mum .who strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar { height: 7px; border-radius: 99px; background: var(--line); overflow: hidden; margin-top: 4px; }
+.bar i { display: block; height: 100%; background: var(--petal); border-radius: 99px; }
+.mum .nums { text-align: right; font-size: .8rem; color: var(--muted); line-height: 1.35; font-variant-numeric: tabular-nums; }
+.mum .nums b { color: var(--ink); }
+.btn-soft { font: 700 .95rem var(--body); padding: 12px; border-radius: 14px; cursor: pointer; background: var(--petal); color: #fff; border: 0; }
+.btn-link { font: 600 .85rem var(--body); background: none; border: 0; color: var(--muted); text-decoration: underline; cursor: pointer; padding: 4px; align-self: center; }
+.hint { font-size: .85rem; color: var(--muted); margin: 0; background: color-mix(in srgb, var(--gold) 14%, transparent); border-radius: 12px; padding: 10px 12px; }
 .sync { text-align: center; font-size: .75rem; color: var(--muted); margin: 0; }
 </style>
 
@@ -144,6 +167,22 @@ section h2 { font-family: var(--display); font-size: 1.25rem; margin: 0 0 8px; }
     <h2>Garden shelf</h2>
     <div class="shelf" id="shelf"></div>
     <p class="empty" id="shelf-empty">Your flowers will live here. Ten cold cups to the first one.</p>
+  </section>
+  <section class="together" aria-labelledby="t-title">
+    <h2 id="t-title">Mum friends' garden</h2>
+    <p class="lede">One garden for all of you. Every friend's flowers grow here together.</p>
+    <div class="totals" id="totals" hidden>
+      <span><b id="t-cold">0</b> cold cups</span>
+      <span><b id="t-flowers">0</b> flowers</span>
+      <span><b id="t-hot">0</b> hot wins</span>
+    </div>
+    <div class="meadow" id="meadow"><span class="meadow-empty" id="meadow-empty">Nobody has joined yet.</span></div>
+    <ul class="mums" id="mums"></ul>
+    <button class="btn-soft" id="join" type="button" hidden>🌼 Join the shared garden</button>
+    <p class="hint" id="join-note" hidden>Friends will see your name, your cup counts and your flowers. They won't see the times you tapped.</p>
+    <button class="btn-link" id="leave" type="button" hidden>Leave the shared garden</button>
+    <p class="hint" id="owner-hint" hidden>To invite friends, open the Share menu on this page and add them as Contributors. Each of them needs a Claude account.</p>
+    <p class="hint" id="t-off">The shared garden opens once you're signed in to Claude on this page.</p>
   </section>
   <p class="sync" id="sync">Saved on this phone</p>
 </main>
@@ -325,10 +364,26 @@ section h2 { font-family: var(--display); font-size: 1.25rem; margin: 0 0 8px; }
 
   // ---- saving: this phone first, then your private cloud copy when available ----
   let dbRef = null, saveChain = Promise.resolve();
+  let db = null, user = null, myId = null, memberRef = null, joined = false;
+  let members = {}, profiles = {}, profileIds = "";
+
+  function summary() {
+    const d = derive();
+    return { cold: d.total, hot: d.hot, today: d.today, day: new Date().toDateString(),
+             blooms: d.blooms.length, progress: d.total % 10, kind, updated: Date.now() };
+  }
+  let memberChain = Promise.resolve();
+  function pushSummary() {
+    if (!memberRef || !joined) return;
+    const s = summary();
+    memberChain = memberChain.then(() => memberRef.set(s)).catch(() => {});
+  }
+
   function save() {
     try { localStorage.setItem(LS, JSON.stringify({ log, kind })); } catch (e) {}
+    pushSummary();
     if (dbRef) {
-      const data = { log: log.slice(), kind, updated: Date.now() };
+      const data = { log: log.slice(), kind, shared: joined, updated: Date.now() };
       saveChain = saveChain.then(() => dbRef.set(data)).then(
         () => { $("sync").textContent = "Saved to your account ✓"; },
         () => { $("sync").textContent = "Saved on this phone (cloud save unavailable)"; }
@@ -339,13 +394,17 @@ section h2 { font-family: var(--display); font-size: 1.25rem; margin: 0 0 8px; }
   async function connect() {
     try {
       if (!window.claude || !window.claude.use) return;
-      const [db, user] = await Promise.all([claude.use("db"), claude.use("user")]);
+      [db, user] = await Promise.all([claude.use("db"), claude.use("user")]);
       if (!db || !user) return;
       const id = await user.id();
       if (!id) return;
+      myId = id;
       dbRef = db.collection("data/users/" + id).doc("garden");
+      memberRef = db.doc("members/" + id);
       const snap = await dbRef.get();
       const remote = snap.exists ? snap.data() : null;
+      joined = !!(remote && remote.shared);
+      startShared();
       if (remote && Array.isArray(remote.log) && remote.log.length >= log.length) {
         log = remote.log.slice(); kind = remote.kind || kind;
         try { localStorage.setItem(LS, JSON.stringify({ log, kind })); } catch (e) {}
@@ -356,8 +415,107 @@ section h2 { font-family: var(--display); font-size: 1.25rem; margin: 0 0 8px; }
       } else {
         $("sync").textContent = "Saved to your account ✓";
       }
+      pushSummary();
     } catch (e) { dbRef = null; }
   }
+
+  // ---- shared garden ----
+  function startShared() {
+    $("t-off").hidden = true;
+    renderShared();
+    user.isOwner().then(o => { $("owner-hint").hidden = !o; }).catch(() => {});
+    db.collection("members").onSnapshot(snap => {
+      const next = {};
+      snap.docs.forEach(doc => { if (doc.exists) next[doc.id] = doc.data(); });
+      members = next;
+      if (myId && !members[myId] && joined) { /* our own write is still on its way */ }
+      loadProfiles();
+      renderShared();
+    }, () => { $("t-off").hidden = false; $("t-off").textContent = "The shared garden can't load right now. Your own garden still works."; });
+  }
+
+  async function loadProfiles() {
+    const ids = Object.keys(members).sort();
+    const key = ids.join(",");
+    if (!ids.length || key === profileIds) return;
+    profileIds = key;
+    try { profiles = await user.profiles(ids); } catch (e) {}
+    renderShared();
+  }
+
+  function renderShared() {
+    const ids = Object.keys(members);
+    const todayKey = new Date().toDateString();
+    let cold = 0, hot = 0, flowers = 0;
+    ids.forEach(id => { const m = members[id]; cold += +m.cold || 0; hot += +m.hot || 0; flowers += +m.blooms || 0; });
+    $("totals").hidden = ids.length === 0;
+    $("t-cold").textContent = cold; $("t-flowers").textContent = flowers; $("t-hot").textContent = hot;
+
+    // meadow: every friend's flowers mixed together
+    const meadow = $("meadow");
+    meadow.innerHTML = "";
+    const all = [];
+    ids.forEach(id => { for (let i = 0; i < Math.min(+members[id].blooms || 0, 60); i++) all.push(i); });
+    all.sort((a, b) => ((a * 37) % 11) - ((b * 37) % 11));
+    all.slice(0, 120).forEach(i => {
+      const s = document.createElement("div"); s.className = "stalk";
+      s.innerHTML = `<svg viewBox="-34 -34 68 68" aria-hidden="true">${flowerSVG(i, .95)}</svg><i></i>`;
+      meadow.append(s);
+    });
+    if (!all.length) {
+      const e = document.createElement("span"); e.className = "meadow-empty";
+      e.textContent = ids.length ? "No flowers yet. Keep forgetting those cups!" : "Nobody has joined yet. Be the first.";
+      meadow.append(e);
+    }
+
+    // friends list, most recently active first
+    const list = $("mums");
+    list.innerHTML = "";
+    ids.sort((a, b) => (members[b].updated || 0) - (members[a].updated || 0)).forEach(id => {
+      const m = members[id], p = profiles[id] || {};
+      const li = document.createElement("li"); li.className = "mum";
+      const img = document.createElement("img"); img.alt = "";
+      if (p.avatarUrl && (/^https:\/\//.test(p.avatarUrl) || /^data:image\//.test(p.avatarUrl))) img.src = p.avatarUrl;
+      const who = document.createElement("div"); who.className = "who";
+      const name = document.createElement("strong");
+      name.textContent = (p.name || "A mum friend") + (id === myId ? " (you)" : "");
+      const bar = document.createElement("div"); bar.className = "bar";
+      const fill = document.createElement("i"); fill.style.width = (Math.max(0, Math.min(10, +m.progress || 0)) * 10) + "%";
+      bar.append(fill); who.append(name, bar);
+      const nums = document.createElement("div"); nums.className = "nums";
+      const today = m.day === todayKey ? (+m.today || 0) : 0;
+      const l1 = document.createElement("div"); const b1 = document.createElement("b"); b1.textContent = today; l1.append(b1, " cold today");
+      const l2 = document.createElement("div"); l2.textContent = `🌸 ${+m.blooms || 0} · 🏆 ${+m.hot || 0}`;
+      nums.append(l1, l2);
+      li.append(img, who, nums);
+      list.append(li);
+    });
+
+    $("join").hidden = joined || !memberRef;
+    $("join-note").hidden = joined || !memberRef;
+    $("leave").hidden = !joined;
+  }
+
+  $("join").addEventListener("click", async () => {
+    if (!memberRef) return;
+    joined = true;
+    try {
+      await memberRef.set(summary());
+      save();
+      toast("You joined the shared garden 🌼");
+    } catch (e) {
+      joined = false;
+      toast("Couldn't join. Ask the owner to add you as a Contributor.");
+    }
+    renderShared();
+  });
+  $("leave").addEventListener("click", async () => {
+    if (!memberRef) return;
+    joined = false;
+    try { await memberRef.delete(); } catch (e) {}
+    save(); renderShared();
+    toast("You left the shared garden. Your own garden stays.");
+  });
 
   // ---- actions ----
   $("cold").addEventListener("click", () => {
